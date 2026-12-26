@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Aéronav GPS</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+<style>
+:root{--h:214px;--bg:#0d1b26;--panel:#13283a;--line:#27425a;--amber:#ffb347;--mag:#e65cff;--ink:#dbe7f0;--mute:#7f98ab}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,sans-serif}
+#map{position:absolute;top:0;left:0;right:0;bottom:var(--h)}
+#hud{position:absolute;left:0;right:0;bottom:0;height:var(--h);background:var(--panel);border-top:2px solid var(--line);padding:10px 12px calc(10px + env(safe-area-inset-bottom,0px))}
+.row{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:8px}
+.cell{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:5px 8px}
+.cell small{display:block;color:var(--mute);font-size:12px}
+.cell b{font-size:25px;color:var(--amber);font-variant-numeric:tabular-nums;font-weight:600}
+.cell.dim b{color:var(--mute)}
+#nx{height:20px;margin:-2px 0 6px;font-size:14px;color:var(--mag);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar{display:flex;align-items:center}
+.bar button{margin-right:8px}
+button,select{padding:10px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:15px}
+button{flex:1}
+button.on{background:var(--amber);color:#1a1200;border-color:var(--amber)}
+#st{font-size:12px;color:var(--mute);min-width:84px;text-align:right}
+#st::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:#c0392b;margin-right:6px}
+#st.live::before{background:#3ddc84}
+#pp{display:none;position:absolute;left:12px;right:12px;bottom:calc(var(--h) + 8px);z-index:1000;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px;flex-direction:column}
+#pp>*{margin-bottom:8px}
+#pp.open{display:flex}
+#pp select{width:100%}
+.ac{width:40px;height:40px;transition:transform .2s linear;filter:drop-shadow(0 1px 3px #000a)}
+.wl{background:#13283aE6;border:1px solid var(--mag);color:#fff;font-size:11px;padding:1px 4px}
+.leaflet-container{background:#0d1b26}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="pp">
+  <label style="font-size:14px">Déclinaison magnétique (° est, ouest en négatif)<br><input id="dc" type="number" step="0.5" style="width:100%;padding:10px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:15px"></label>
+  <input id="ak" placeholder="Clé OpenAIP" style="padding:10px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:15px">
+  <button id="ab">Carte aéro (OpenAIP)</button>
+  <button id="fb">Choisir un fichier du téléphone</button>
+  <button id="rm">Retirer le plan de vol</button>
+  <input type="file" id="fi" accept=".fms,.pln,.lnmpln" hidden>
+</div>
+<div id="hud">
+  <div class="row">
+    <div class="cell"><small>Altitude (ft)</small><b id="alt">---</b></div>
+    <div class="cell"><small>Vitesse sol (kt)</small><b id="gs">---</b></div>
+    <div class="cell"><small>Route sol (°M)</small><b id="hdg">---</b></div>
+  </div>
+  <div class="row">
+    <div class="cell dim" id="c1"><small>Route vers (°M)</small><b id="brg">---</b></div>
+    <div class="cell dim" id="c2"><small>Distance (NM)</small><b id="dst">---</b></div>
+    <div class="cell dim" id="c3"><small>Temps restant</small><b id="ete">---</b></div>
+  </div>
+  <div id="nx">Aucun plan de vol</div>
+  <div class="bar">
+    <button id="fol" class="on">Suivre</button>
+    <button id="pb">Menu</button>
+    <button id="clr">Effacer point</button>
+    <span id="st">GPS…</span>
+  </div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const R=3440.065, rad=Math.PI/180, $=id=>document.getElementById(id);
+const map=L.map('map',{zoomControl:false}).setView([46.5,2.5],6);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,attribution:'© OpenStreetMap'}).addTo(map);
+const icon=L.divIcon({className:'',iconSize:[40,40],iconAnchor:[20,20],
+ html:'<div class="ac"><svg viewBox="0 0 40 40"><g fill="#ffb347" stroke="#0d1b26" stroke-width="1.2" stroke-linejoin="round"><path d="M20 2C21.6 2 22.3 5 22.3 9V30C22.3 33 21.6 36 20 38C18.4 36 17.7 33 17.7 30V9C17.7 5 18.4 2 20 2Z"/><path d="M22 15L37 24V26.6L22 22.6Z"/><path d="M18 15L3 24V26.6L18 22.6Z"/><path d="M22 31L29 35V36.8L22 34.6Z"/><path d="M18 31L11 35V36.8L18 34.6Z"/></g></svg></div>'});
+let planeM=null, trail=L.polyline([],{color:'#ffb347',weight:3,opacity:.7}).addTo(map);
+let line=null, follow=true, last=null, manual=null, manualM=null;
+let plan=null, idx=0, layer=L.layerGroup().addTo(map), marks=[];
+const dist=(a,b,c,d)=>{const p=(c-a)*rad/2,q=(d-b)*rad/2;
+ const h=Math.sin(p)**2+Math.cos(a*rad)*Math.cos(c*rad)*Math.sin(q)**2;return 2*R*Math.asin(Math.sqrt(h));};
+const brg=(a,b,c,d)=>{const y=Math.sin((d-b)*rad)*Math.cos(c*rad);
+ const x=Math.cos(a*rad)*Math.sin(c*rad)-Math.sin(a*rad)*Math.cos(c*rad)*Math.cos((d-b)*rad);
+ return (Math.atan2(y,x)/rad+360)%360;};
+const hm=h=>{const m=Math.round(h*60);return Math.floor(m/60)+' h '+String(m%60).padStart(2,'0');};
+// --- lecture des plans
+function parseFms(t){const pts=[];for(const l of t.split(/\r?\n/)){const a=l.trim().split(/\s+/);
+ if(a.length>=6&&/^\d+$/.test(a[0])){const lat=+a[a.length-2],lon=+a[a.length-1];
+  if(!isNaN(lat)&&!isNaN(lon)&&Math.abs(lat)<=90&&Math.abs(lon)<=180)pts.push({id:a[1],lat,lon});}}return pts;}
+const dms=(h,d,m,s)=>{const v=+d+ +m/60+ +s/3600;return (h==='S'||h==='W')?-v:v;};
+function parsePln(t){const x=new DOMParser().parseFromString(t,'text/xml'),pts=[];
+ x.querySelectorAll('ATCWaypoint').forEach(w=>{const p=w.querySelector('WorldPosition');if(!p)return;
+  const m=p.textContent.match(/([NS])(\d+)°\s*(\d+)'\s*([\d.]+)"\s*,\s*([EW])(\d+)°\s*(\d+)'\s*([\d.]+)"/);
+  if(m)pts.push({id:w.getAttribute('id'),lat:dms(m[1],m[2],m[3],m[4]),lon:dms(m[5],m[6],m[7],m[8])});});return pts;}
+function parseLnm(t){const x=new DOMParser().parseFromString(t,'text/xml'),pts=[];
+ x.querySelectorAll('Waypoints > Waypoint').forEach(w=>{const p=w.querySelector('Pos');if(!p)return;
+  const lat=+p.getAttribute('Lat'),lon=+p.getAttribute('Lon');
+  const n=w.querySelector('Ident')||w.querySelector('Name');
+  if(!isNaN(lat)&&!isNaN(lon))pts.push({id:n?n.textContent.trim():'WPT',lat,lon});});return pts;}
+function loadPlan(name,text){
+ const pts=(/\.lnmpln$/i.test(name)||text.includes('<LittleNavmap'))?parseLnm(text):(/\.pln$/i.test(name)||text.includes('<ATCWaypoint'))?parsePln(text):parseFms(text);
+ if(pts.length<2){$('nx').textContent='Plan illisible : '+name;return;}
+ removePlan();plan={name,pts};idx=1;
+ L.polyline(pts.map(p=>[p.lat,p.lon]),{color:'#e65cff',weight:3}).addTo(layer);
+ marks=pts.map((p,i)=>L.circleMarker([p.lat,p.lon],{radius:6,color:'#e65cff',weight:2,fillColor:'#13283a',fillOpacity:1})
+  .bindTooltip(p.id,{permanent:true,direction:'top',offset:[0,-6],className:'wl'})
+  .on('click',()=>{idx=i;manual=null;style();refresh();}).addTo(layer));
+ style();map.fitBounds(layer.getBounds(),{padding:[30,30]});follow=false;$('fol').classList.remove('on');
+ $('pp').classList.remove('open');refresh();}
+function style(){marks.forEach((m,i)=>m.setStyle({fillColor:i===idx?'#e65cff':'#13283a',radius:i===idx?8:6}));}
+function removePlan(){layer.clearLayers();marks=[];plan=null;idx=0;refresh();}
+// --- cible active et affichage
+function tgt(){if(manual)return {id:'POINT',lat:manual.lat,lng:manual.lng};
+ if(plan&&idx<plan.pts.length){const p=plan.pts[idx];return {id:p.id,lat:p.lat,lng:p.lon};}return null;}
+function refresh(){
+ const t=tgt(),c=['c1','c2','c3'];
+ if(!t){if(line){map.removeLayer(line);line=null}
+  ['brg','dst','ete'].forEach(i=>$(i).textContent='---');c.forEach(i=>$(i).classList.add('dim'));
+  $('nx').textContent=plan?'Plan de vol terminé':'Aucun plan de vol';return;}
+ if(!last)return;
+ c.forEach(i=>$(i).classList.remove('dim'));
+ if(!line)line=L.polyline([],{color:'#7fd1ff',weight:2,dashArray:'6 6'}).addTo(map);
+ line.setLatLngs([[last.lat,last.lon],[t.lat,t.lng]]);
+ const d=dist(last.lat,last.lon,t.lat,t.lng);
+ if(!manual&&plan&&idx<plan.pts.length){
+  let pass=d<1.5;
+  if(idx>=1){const a=plan.pts[idx-1],b=plan.pts[idx];
+   const df=Math.abs(((brg(last.lat,last.lon,b.lat,b.lon)-brg(a.lat,a.lon,b.lat,b.lon)+540)%360)-180);
+   if(df>90)pass=true;}
+  if(pass){idx++;style();return refresh();}}
+ $('brg').textContent=(Math.round((brg(last.lat,last.lon,t.lat,t.lng)-last.var+360)%360)%360).toString().padStart(3,'0');
+ $('dst').textContent=d.toFixed(1);
+ const fast=last.gs_kt>20;
+ $('ete').textContent=fast?hm(d/last.gs_kt):'---';
+ if(manual)$('nx').textContent='→ point manuel';
+ else{let rest=d;for(let i=idx;i<plan.pts.length-1;i++)rest+=dist(plan.pts[i].lat,plan.pts[i].lon,plan.pts[i+1].lat,plan.pts[i+1].lon);
+  $('nx').textContent='→ '+t.id+' · reste '+Math.round(rest)+' NM'+(fast?' · '+hm(rest/last.gs_kt):'');}}
+map.on('click',e=>{manual=e.latlng;if(manualM)map.removeLayer(manualM);
+ manualM=L.circleMarker(e.latlng,{radius:8,color:'#7fd1ff',fillOpacity:.3}).addTo(map);refresh();});
+$('clr').onclick=()=>{manual=null;if(manualM){map.removeLayer(manualM);manualM=null}refresh();};
+$('fol').onclick=()=>{follow=!follow;$('fol').classList.toggle('on',follow);if(follow&&last)map.panTo([last.lat,last.lon]);};
+map.on('dragstart',()=>{follow=false;$('fol').classList.remove('on')});
+// --- panneau plan
+$('pb').onclick=()=>$('pp').classList.toggle('open');
+$('fb').onclick=()=>$('fi').click();
+$('fi').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>loadPlan(f.name,r.result);r.readAsText(f);};
+$('rm').onclick=()=>{removePlan();$('pp').classList.remove('open');};
+// --- carte aéro OpenAIP
+let aero=null,key='';
+try{key=localStorage.getItem('oaip')||''}catch(e){}
+$('ak').value=key;
+function aeroOn(on){
+ if(aero){map.removeLayer(aero);aero=null}
+ if(on&&key)aero=L.tileLayer('https://api.tiles.openaip.net/api/data/openaip/{z}/{x}/{y}.png?apiKey='+encodeURIComponent(key),{maxZoom:18,attribution:'© OpenAIP'}).addTo(map);
+ $('ab').classList.toggle('on',!!aero);}
+$('ak').onchange=()=>{key=$('ak').value.trim();try{localStorage.setItem('oaip',key)}catch(e){}if(aero)aeroOn(true);};
+$('ab').onclick=()=>{if(!key){$('nx').textContent='Saisis d\'abord ta clé OpenAIP';return}aeroOn(!aero);};
+if(key)aeroOn(true);
+// --- GPS de la tablette
+let decl=0,lastHdg=null;
+try{decl=parseFloat(localStorage.getItem('decl'))||0}catch(e){}
+$('dc').value=decl;
+$('dc').onchange=()=>{decl=parseFloat($('dc').value)||0;try{localStorage.setItem('decl',decl)}catch(e){}};
+function onPos(g){const c=g.coords,gs=(c.speed||0)*1.94384;
+ if(c.heading!=null&&!isNaN(c.heading)&&gs>2)lastHdg=c.heading;
+ const hd=lastHdg==null?0:lastHdg;
+ const s={lat:c.latitude,lon:c.longitude,gs_kt:gs,hdg:hd,var:decl,mag:(hd-decl+360)%360};
+ $('st').textContent='GPS actif';$('st').className='live';
+ last=s;const ll=[s.lat,s.lon];
+ if(!planeM){planeM=L.marker(ll,{icon,interactive:false,zIndexOffset:1000}).addTo(map);map.setView(ll,11)}
+ planeM.setLatLng(ll);planeM.getElement().firstChild.style.transform='rotate('+hd+'deg)';
+ const pts=trail.getLatLngs();pts.push(ll);if(pts.length>600)pts.shift();trail.setLatLngs(pts);
+ if(follow)map.panTo(ll,{animate:false});
+ $('alt').textContent=c.altitude==null?'---':Math.round(c.altitude*3.28084).toLocaleString('fr-FR');
+ $('gs').textContent=Math.round(gs);
+ $('hdg').textContent=lastHdg==null?'---':(Math.round(s.mag)%360).toString().padStart(3,'0');
+ refresh();}
+if(!navigator.geolocation||!window.isSecureContext)$('st').textContent='HTTPS requis';
+else navigator.geolocation.watchPosition(onPos,
+ e=>{$('st').textContent=e.code===1?'GPS refusé':'GPS perdu';$('st').className='';},
+ {enableHighAccuracy:true,maximumAge:1000,timeout:20000});
+</script>
+</body>
+</html>
