@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Aéronav GPS</title>
+<script>window.onerror=function(m,u,l){var d=document.getElementById('dbg');if(d){d.style.display='block';d.textContent+=m+' (ligne '+l+') ';}};</script>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
 <style>
 :root{--h:214px;--bg:#0d1b26;--panel:#13283a;--line:#27425a;--amber:#ffb347;--mag:#e65cff;--ink:#dbe7f0;--mute:#7f98ab}
@@ -35,12 +36,15 @@ button.on{background:var(--amber);color:#1a1200;border-color:var(--amber)}
 </style>
 </head>
 <body>
+<div id="dbg" style="display:none;position:fixed;top:0;left:0;right:0;z-index:99999;background:#a00;color:#fff;font:14px sans-serif;padding:8px"></div>
 <div id="map"></div>
 <div id="pp">
   <label style="font-size:14px">Déclinaison magnétique (° est, ouest en négatif)<br><input id="dc" type="number" step="0.5" style="width:100%;padding:10px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:15px"></label>
   <input id="ak" placeholder="Clé OpenAIP" style="padding:10px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:15px">
   <button id="ab">Carte aéro (OpenAIP)</button>
   <button id="fb">Choisir un fichier du téléphone</button>
+  <button id="ek">Exporter la trace (KML)</button>
+  <button id="ct">Effacer la trace</button>
   <button id="rm">Retirer le plan de vol</button>
   <input type="file" id="fi" accept=".fms,.pln,.lnmpln" hidden>
 </div>
@@ -70,7 +74,7 @@ const map=L.map('map',{zoomControl:false}).setView([46.5,2.5],6);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,attribution:'© OpenStreetMap'}).addTo(map);
 const icon=L.divIcon({className:'',iconSize:[40,40],iconAnchor:[20,20],
  html:'<div class="ac"><svg viewBox="0 0 40 40"><g fill="#ffb347" stroke="#0d1b26" stroke-width="1.2" stroke-linejoin="round"><path d="M20 2C21.6 2 22.3 5 22.3 9V30C22.3 33 21.6 36 20 38C18.4 36 17.7 33 17.7 30V9C17.7 5 18.4 2 20 2Z"/><path d="M22 15L37 24V26.6L22 22.6Z"/><path d="M18 15L3 24V26.6L18 22.6Z"/><path d="M22 31L29 35V36.8L22 34.6Z"/><path d="M18 31L11 35V36.8L18 34.6Z"/></g></svg></div>'});
-let planeM=null, trail=L.polyline([],{color:'#ffb347',weight:3,opacity:.7}).addTo(map);
+let planeM=null, trail=L.polyline([],{color:'#e53935',weight:3,opacity:.9}).addTo(map);
 let line=null, follow=true, last=null, manual=null, manualM=null;
 let plan=null, idx=0, layer=L.layerGroup().addTo(map), marks=[];
 const dist=(a,b,c,d)=>{const p=(c-a)*rad/2,q=(d-b)*rad/2;
@@ -141,6 +145,32 @@ $('pb').onclick=()=>$('pp').classList.toggle('open');
 $('fb').onclick=()=>$('fi').click();
 $('fi').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>loadPlan(f.name,r.result);r.readAsText(f);};
 $('rm').onclick=()=>{removePlan();$('pp').classList.remove('open');};
+// --- trace du vol et export KML
+const track=[];
+function addTrack(s){const p=track.length?track[track.length-1]:null;
+ if(p&&dist(p[0],p[1],s.lat,s.lon)<0.02)return;
+ track.push([s.lat,s.lon,(s.alt_ft||0)*0.3048]);trail.addLatLng([s.lat,s.lon]);
+ if(track.length>20000){track.shift();trail.setLatLngs(track.map(q=>[q[0],q[1]]));}}
+function kml(){const n=new Date().toISOString().slice(0,16).replace('T',' ');
+ const flat=track.every(p=>p[2]===0);
+ const c=track.map(p=>p[1].toFixed(6)+','+p[0].toFixed(6)+','+Math.round(p[2])).join(' ');
+ return '<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Vol '+n+'</name><Style id="t"><LineStyle><color>ff3539e5</color><width>4</width></LineStyle></Style><Placemark><name>Trace</name><styleUrl>#t</styleUrl><LineString><altitudeMode>'+(flat?'clampToGround':'absolute')+'</altitudeMode><coordinates>'+c+'</coordinates></LineString></Placemark></Document></kml>';}
+function showKml(txt){const d=document.createElement('div');
+ d.style.cssText='position:fixed;left:8px;right:8px;top:8px;bottom:8px;z-index:3000;background:#13283a;border:1px solid #27425a;border-radius:8px;padding:10px;display:flex;flex-direction:column';
+ d.innerHTML='<div style="font-size:14px;margin-bottom:6px">Copie ce texte, puis colle-le dans un fichier .kml</div><textarea readonly style="flex:1;font-size:12px"></textarea><div style="margin-top:8px;display:flex"><button class="kc">Copier</button><button class="kx" style="margin-right:0">Fermer</button></div>';
+ document.body.appendChild(d);const t=d.querySelector('textarea');t.value=txt;
+ d.querySelector('.kc').onclick=()=>{t.focus();t.select();t.setSelectionRange(0,t.value.length);try{document.execCommand('copy')}catch(e){}};
+ d.querySelector('.kx').onclick=()=>document.body.removeChild(d);}
+function exportKml(){
+ if(track.length<2){$('nx').textContent='Trace vide : rien à exporter';return}
+ const txt=kml(),a=document.createElement('a');
+ if('download' in a&&window.Blob&&window.URL&&URL.createObjectURL){
+  a.href=URL.createObjectURL(new Blob([txt],{type:'application/vnd.google-earth.kml+xml'}));
+  a.download='vol-'+new Date().toISOString().slice(0,16).replace(/[-:T]/g,'')+'.kml';
+  document.body.appendChild(a);a.click();document.body.removeChild(a);
+ }else showKml(txt);}
+$('ek').onclick=exportKml;
+$('ct').onclick=()=>{track.length=0;trail.setLatLngs([]);};
 // --- carte aéro OpenAIP
 let aero=null,key='';
 try{key=localStorage.getItem('oaip')||''}catch(e){}
@@ -160,12 +190,12 @@ $('dc').onchange=()=>{decl=parseFloat($('dc').value)||0;try{localStorage.setItem
 function onPos(g){const c=g.coords,gs=(c.speed||0)*1.94384;
  if(c.heading!=null&&!isNaN(c.heading)&&gs>2)lastHdg=c.heading;
  const hd=lastHdg==null?0:lastHdg;
- const s={lat:c.latitude,lon:c.longitude,gs_kt:gs,hdg:hd,var:decl,mag:(hd-decl+360)%360};
+ const s={lat:c.latitude,lon:c.longitude,gs_kt:gs,hdg:hd,var:decl,mag:(hd-decl+360)%360,alt_ft:c.altitude==null?0:c.altitude*3.28084};
  $('st').textContent='GPS actif';$('st').className='live';
  last=s;const ll=[s.lat,s.lon];
  if(!planeM){planeM=L.marker(ll,{icon,interactive:false,zIndexOffset:1000}).addTo(map);map.setView(ll,11)}
  planeM.setLatLng(ll);planeM.getElement().firstChild.style.transform='rotate('+hd+'deg)';
- const pts=trail.getLatLngs();pts.push(ll);if(pts.length>600)pts.shift();trail.setLatLngs(pts);
+ addTrack(s);
  if(follow)map.panTo(ll,{animate:false});
  $('alt').textContent=c.altitude==null?'---':Math.round(c.altitude*3.28084).toLocaleString('fr-FR');
  $('gs').textContent=Math.round(gs);
