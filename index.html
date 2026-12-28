@@ -29,6 +29,7 @@ button.on{background:var(--amber);color:#1a1200;border-color:var(--amber)}
 #pp{display:none;position:absolute;left:12px;right:12px;bottom:calc(var(--h) + 8px);z-index:1000;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px;flex-direction:column}
 #pp>*{margin-bottom:8px}
 #pp.open{display:flex}
+#pp{max-height:calc(100% - var(--h) - 20px);overflow-y:auto}
 #pp select{width:100%}
 .ac{width:40px;height:40px;transition:transform .2s linear;filter:drop-shadow(0 1px 3px #000a)}
 .wl{background:#13283aE6;border:1px solid var(--mag);color:#fff;font-size:11px;padding:1px 4px}
@@ -43,6 +44,7 @@ button.on{background:var(--amber);color:#1a1200;border-color:var(--amber)}
   <input id="ak" placeholder="Clé OpenAIP" style="padding:10px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:15px">
   <button id="ab">Carte aéro (OpenAIP)</button>
   <button id="fb">Choisir un fichier du téléphone</button>
+  <button id="wb">Écran toujours allumé</button>
   <button id="ek">Exporter la trace (KML)</button>
   <button id="ct">Effacer la trace</button>
   <button id="rm">Retirer le plan de vol</button>
@@ -99,7 +101,7 @@ function parseLnm(t){const x=new DOMParser().parseFromString(t,'text/xml'),pts=[
   if(!isNaN(lat)&&!isNaN(lon))pts.push({id:n?n.textContent.trim():'WPT',lat,lon});});return pts;}
 function loadPlan(name,text){
  const pts=(/\.lnmpln$/i.test(name)||text.includes('<LittleNavmap'))?parseLnm(text):(/\.pln$/i.test(name)||text.includes('<ATCWaypoint'))?parsePln(text):parseFms(text);
- if(pts.length<2){$('nx').textContent='Plan illisible : '+name;return;}
+ if(pts.length<2){toast('Plan illisible : '+name);return;}
  removePlan();plan={name,pts};idx=1;
  L.polyline(pts.map(p=>[p.lat,p.lon]),{color:'#e65cff',weight:3}).addTo(layer);
  marks=pts.map((p,i)=>L.circleMarker([p.lat,p.lon],{radius:6,color:'#e65cff',weight:2,fillColor:'#13283a',fillOpacity:1})
@@ -145,16 +147,31 @@ $('pb').onclick=()=>$('pp').classList.toggle('open');
 $('fb').onclick=()=>$('fi').click();
 $('fi').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>loadPlan(f.name,r.result);r.readAsText(f);};
 $('rm').onclick=()=>{removePlan();$('pp').classList.remove('open');};
-// --- trace du vol et export KML
-const track=[];
+// --- trace du vol, sauvegarde, export KML, veille
+function toast(m){const d=document.createElement('div');d.textContent=m;
+ d.style.cssText='position:fixed;left:12px;right:12px;top:calc(12px + env(safe-area-inset-top,0px));z-index:4000;background:#13283a;border:1px solid #ffb347;color:#fff;padding:10px;border-radius:8px;font-size:15px';
+ document.body.appendChild(d);setTimeout(()=>{if(d.parentNode)d.parentNode.removeChild(d)},3500);}
+const track=[];let dirty=false;
 function addTrack(s){const p=track.length?track[track.length-1]:null;
  if(p&&dist(p[0],p[1],s.lat,s.lon)<0.02)return;
- track.push([s.lat,s.lon,(s.alt_ft||0)*0.3048]);trail.addLatLng([s.lat,s.lon]);
+ track.push([+s.lat.toFixed(6),+s.lon.toFixed(6),Math.round((s.alt_ft||0)*0.3048),Date.now()]);
+ trail.addLatLng([s.lat,s.lon]);dirty=true;
  if(track.length>20000){track.shift();trail.setLatLngs(track.map(q=>[q[0],q[1]]));}}
-function kml(){const n=new Date().toISOString().slice(0,16).replace('T',' ');
- const flat=track.every(p=>p[2]===0);
- const c=track.map(p=>p[1].toFixed(6)+','+p[0].toFixed(6)+','+Math.round(p[2])).join(' ');
- return '<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Vol '+n+'</name><Style id="t"><LineStyle><color>ff3539e5</color><width>4</width></LineStyle></Style><Placemark><name>Trace</name><styleUrl>#t</styleUrl><LineString><altitudeMode>'+(flat?'clampToGround':'absolute')+'</altitudeMode><coordinates>'+c+'</coordinates></LineString></Placemark></Document></kml>';}
+function saveTrack(){if(!dirty)return;try{localStorage.setItem('track',JSON.stringify(track));dirty=false}catch(e){}}
+setInterval(saveTrack,15000);
+window.addEventListener('pagehide',saveTrack);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)saveTrack()});
+try{const sv=JSON.parse(localStorage.getItem('track')||'[]');
+ if(Array.isArray(sv)&&sv.length){sv.forEach(p=>{track.push(p);trail.addLatLng([p[0],p[1]])});
+  toast('Trace précédente restaurée ('+sv.length+' points). Exporte-la ou efface-la.');}}catch(e){}
+function kml(){const d0=new Date(track[0][3]).toISOString().slice(0,16).replace('T',' ');
+ const mode=track.every(p=>p[2]===0)?'clampToGround':'absolute';
+ const c=track.map(p=>p[1]+','+p[0]+','+p[2]).join(' ');
+ const w=track.map(p=>'<when>'+new Date(p[3]).toISOString()+'</when>').join('');
+ const g=track.map(p=>'<gx:coord>'+p[1]+' '+p[0]+' '+p[2]+'</gx:coord>').join('');
+ return '<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2"><Document><name>Vol '+d0+' UTC</name><Style id="t"><LineStyle><color>ff3539e5</color><width>4</width></LineStyle></Style>'
+ +'<Placemark><name>Trace</name><styleUrl>#t</styleUrl><LineString><altitudeMode>'+mode+'</altitudeMode><coordinates>'+c+'</coordinates></LineString></Placemark>'
+ +'<Placemark><name>Vol rejouable</name><styleUrl>#t</styleUrl><gx:Track><altitudeMode>'+mode+'</altitudeMode>'+w+g+'</gx:Track></Placemark></Document></kml>';}
 function showKml(txt){const d=document.createElement('div');
  d.style.cssText='position:fixed;left:8px;right:8px;top:8px;bottom:8px;z-index:3000;background:#13283a;border:1px solid #27425a;border-radius:8px;padding:10px;display:flex;flex-direction:column';
  d.innerHTML='<div style="font-size:14px;margin-bottom:6px">Copie ce texte, puis colle-le dans un fichier .kml</div><textarea readonly style="flex:1;font-size:12px"></textarea><div style="margin-top:8px;display:flex"><button class="kc">Copier</button><button class="kx" style="margin-right:0">Fermer</button></div>';
@@ -162,7 +179,7 @@ function showKml(txt){const d=document.createElement('div');
  d.querySelector('.kc').onclick=()=>{t.focus();t.select();t.setSelectionRange(0,t.value.length);try{document.execCommand('copy')}catch(e){}};
  d.querySelector('.kx').onclick=()=>document.body.removeChild(d);}
 function exportKml(){
- if(track.length<2){$('nx').textContent='Trace vide : rien à exporter';return}
+ if(track.length<2){toast('Trace vide : rien à exporter');return}
  const txt=kml(),a=document.createElement('a');
  if('download' in a&&window.Blob&&window.URL&&URL.createObjectURL){
   a.href=URL.createObjectURL(new Blob([txt],{type:'application/vnd.google-earth.kml+xml'}));
@@ -170,7 +187,15 @@ function exportKml(){
   document.body.appendChild(a);a.click();document.body.removeChild(a);
  }else showKml(txt);}
 $('ek').onclick=exportKml;
-$('ct').onclick=()=>{track.length=0;trail.setLatLngs([]);};
+$('ct').onclick=()=>{track.length=0;trail.setLatLngs([]);dirty=false;try{localStorage.removeItem('track')}catch(e){}toast('Trace effacée');};
+let wl=null,wlWant=false;
+function wlOn(){
+ if(!navigator.wakeLock){toast('Écran toujours allumé indisponible ici : règle la mise en veille dans les réglages de la tablette.');return false}
+ navigator.wakeLock.request('screen').then(l=>{wl=l;l.addEventListener('release',()=>{wl=null});$('wb').classList.add('on')}).catch(()=>toast('Écran toujours allumé refusé par le navigateur'));
+ return true;}
+function wlOff(){if(wl){wl.release();wl=null}$('wb').classList.remove('on');}
+$('wb').onclick=()=>{wlWant=!wlWant;if(wlWant){if(!wlOn())wlWant=false}else wlOff();};
+document.addEventListener('visibilitychange',()=>{if(wlWant&&!document.hidden&&!wl)wlOn()});
 // --- carte aéro OpenAIP
 let aero=null,key='';
 try{key=localStorage.getItem('oaip')||''}catch(e){}
@@ -180,7 +205,7 @@ function aeroOn(on){
  if(on&&key)aero=L.tileLayer('https://api.tiles.openaip.net/api/data/openaip/{z}/{x}/{y}.png?apiKey='+encodeURIComponent(key),{maxZoom:18,attribution:'© OpenAIP'}).addTo(map);
  $('ab').classList.toggle('on',!!aero);}
 $('ak').onchange=()=>{key=$('ak').value.trim();try{localStorage.setItem('oaip',key)}catch(e){}if(aero)aeroOn(true);};
-$('ab').onclick=()=>{if(!key){$('nx').textContent='Saisis d\'abord ta clé OpenAIP';return}aeroOn(!aero);};
+$('ab').onclick=()=>{if(!key){toast('Saisis d\'abord ta clé OpenAIP');return}aeroOn(!aero);};
 if(key)aeroOn(true);
 // --- GPS de la tablette
 let decl=0,lastHdg=null;
