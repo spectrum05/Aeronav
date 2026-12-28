@@ -28,6 +28,9 @@ button.on{background:var(--amber);color:#1a1200;border-color:var(--amber)}
 #st.live::before{background:#3ddc84}
 #pp{display:none;position:absolute;left:12px;right:12px;bottom:calc(var(--h) + 8px);z-index:1000;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px;flex-direction:column}
 #pp>*{margin-bottom:8px}
+.ap{display:flex}
+.ap input{flex:1;min-width:0;margin-right:8px;padding:10px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:15px;text-transform:uppercase}
+.ap button{flex:none;width:96px;margin-right:0}
 #pp.open{display:flex}
 #ctr{position:absolute;top:calc(12px + env(safe-area-inset-top,0px));right:12px;z-index:1000;width:48px;height:48px;padding:0;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center}
 #pp{max-height:calc(100% - var(--h) - 20px);overflow-y:auto}
@@ -48,6 +51,8 @@ button.on{background:var(--amber);color:#1a1200;border-color:var(--amber)}
   <button id="fb">Choisir un fichier du téléphone</button>
   <select id="ov"><option value="">Carte supplémentaire : aucune</option><option value="faa">FAA VFR Sectional (USA, Californie)</option><option value="ofm">OpenFlightMaps (France, Europe)</option><option value="cu">Adresse personnalisée…</option></select>
   <input id="cu" placeholder="Adresse de tuiles avec {z} {x} {y}" style="padding:10px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:15px">
+  <div class="ap"><input id="cd" placeholder="OACI départ (ex. KSAN)" maxlength="4" autocapitalize="characters" autocorrect="off" spellcheck="false"><button id="vd">Carte</button></div>
+  <div class="ap"><input id="ca" placeholder="OACI arrivée (ex. KLAX)" maxlength="4" autocapitalize="characters" autocorrect="off" spellcheck="false"><button id="va">Carte</button></div>
   <button id="wb">Écran toujours allumé</button>
   <button id="ek">Exporter la trace (KML)</button>
   <button id="ct">Effacer la trace</button>
@@ -92,17 +97,17 @@ const hm=h=>{const m=Math.round(h*60);return Math.floor(m/60)+' h '+String(m%60)
 // --- lecture des plans
 function parseFms(t){const pts=[];for(const l of t.split(/\r?\n/)){const a=l.trim().split(/\s+/);
  if(a.length>=6&&/^\d+$/.test(a[0])){const lat=+a[a.length-2],lon=+a[a.length-1];
-  if(!isNaN(lat)&&!isNaN(lon)&&Math.abs(lat)<=90&&Math.abs(lon)<=180)pts.push({id:a[1],lat,lon});}}return pts;}
+  if(!isNaN(lat)&&!isNaN(lon)&&Math.abs(lat)<=90&&Math.abs(lon)<=180)pts.push({id:a[1],lat,lon,ap:a[0]==='1'});}}return pts;}
 const dms=(h,d,m,s)=>{const v=+d+ +m/60+ +s/3600;return (h==='S'||h==='W')?-v:v;};
 function parsePln(t){const x=new DOMParser().parseFromString(t,'text/xml'),pts=[];
  x.querySelectorAll('ATCWaypoint').forEach(w=>{const p=w.querySelector('WorldPosition');if(!p)return;
   const m=p.textContent.match(/([NS])(\d+)°\s*(\d+)'\s*([\d.]+)"\s*,\s*([EW])(\d+)°\s*(\d+)'\s*([\d.]+)"/);
-  if(m)pts.push({id:w.getAttribute('id'),lat:dms(m[1],m[2],m[3],m[4]),lon:dms(m[5],m[6],m[7],m[8])});});return pts;}
+  if(m)pts.push({id:w.getAttribute('id'),lat:dms(m[1],m[2],m[3],m[4]),lon:dms(m[5],m[6],m[7],m[8]),ap:/airport/i.test((w.querySelector('ATCWaypointType')||{}).textContent||'')});});return pts;}
 function parseLnm(t){const x=new DOMParser().parseFromString(t,'text/xml'),pts=[];
  x.querySelectorAll('Waypoints > Waypoint').forEach(w=>{const p=w.querySelector('Pos');if(!p)return;
   const lat=+p.getAttribute('Lat'),lon=+p.getAttribute('Lon');
   const n=w.querySelector('Ident')||w.querySelector('Name');
-  if(!isNaN(lat)&&!isNaN(lon))pts.push({id:n?n.textContent.trim():'WPT',lat,lon});});return pts;}
+  if(!isNaN(lat)&&!isNaN(lon))pts.push({id:n?n.textContent.trim():'WPT',lat,lon,ap:/airport/i.test((w.querySelector('Type')||{}).textContent||'')});});return pts;}
 function loadPlan(name,text){
  const pts=(/\.lnmpln$/i.test(name)||text.includes('<LittleNavmap'))?parseLnm(text):(/\.pln$/i.test(name)||text.includes('<ATCWaypoint'))?parsePln(text):parseFms(text);
  if(pts.length<2){toast('Plan illisible : '+name);return;}
@@ -200,6 +205,22 @@ function wlOn(){
 function wlOff(){if(wl){wl.release();wl=null}$('wb').classList.remove('on');}
 $('wb').onclick=()=>{wlWant=!wlWant;if(wlWant){if(!wlOn())wlWant=false}else wlOff();};
 document.addEventListener('visibilitychange',()=>{if(wlWant&&!document.hidden&&!wl)wlOn()});
+// --- cartes d'aérodromes (code OACI saisi à la main)
+function aptUrl(id){id=(id||'').toUpperCase();
+ if(/^LF[A-Z0-9]{2}$/.test(id))return 'https://www.aeroguide.fr/'+id;
+ if(/^K[A-Z0-9]{3}$/.test(id)||/^P[AHGWM][A-Z0-9]{2}$/.test(id))return 'https://www.airnav.com/airport/'+id;
+ return '';}
+function openApt(id){id=(id||'').trim().toUpperCase();
+ if(!id){toast('Saisis un code OACI de 4 lettres');return}
+ const u=aptUrl(id);
+ if(!u){toast('Pas de lien prévu pour '+id+' (France LFxx et États-Unis seulement)');return}
+ window.open(u,'_blank');}
+$('vd').onclick=()=>openApt($('cd').value);
+$('va').onclick=()=>openApt($('ca').value);
+['cd','ca'].forEach(i=>{
+ try{$(i).value=localStorage.getItem(i)||''}catch(e){}
+ $(i).onchange=()=>{try{localStorage.setItem(i,$(i).value.toUpperCase())}catch(e){}};
+ $(i).onkeydown=e=>{if(e.key==='Enter'||e.keyCode===13)$(i==='cd'?'vd':'va').click()};});
 // --- cartes supplémentaires (FAA, adresse personnalisée) et bouton de centrage
 const FAA='https://tiles.arcgis.com/tiles/ssFJjBXIUyZDrSYZ/arcgis/rest/services/VFR_Sectional/MapServer/tile/{z}/{y}/{x}';
 const OFM='https://nwy-tiles-api.prod.newaydata.com/tiles/{z}/{x}/{y}.png?path=latest/aero/latest';
