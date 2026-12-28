@@ -29,6 +29,7 @@ button.on{background:var(--amber);color:#1a1200;border-color:var(--amber)}
 #pp{display:none;position:absolute;left:12px;right:12px;bottom:calc(var(--h) + 8px);z-index:1000;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px;flex-direction:column}
 #pp>*{margin-bottom:8px}
 #pp.open{display:flex}
+#ctr{position:absolute;top:calc(12px + env(safe-area-inset-top,0px));right:12px;z-index:1000;width:48px;height:48px;padding:0;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center}
 #pp{max-height:calc(100% - var(--h) - 20px);overflow-y:auto}
 #pp select{width:100%}
 .ac{width:40px;height:40px;transition:transform .2s linear;filter:drop-shadow(0 1px 3px #000a)}
@@ -39,11 +40,14 @@ button.on{background:var(--amber);color:#1a1200;border-color:var(--amber)}
 <body>
 <div id="dbg" style="display:none;position:fixed;top:0;left:0;right:0;z-index:99999;background:#a00;color:#fff;font:14px sans-serif;padding:8px"></div>
 <div id="map"></div>
+<button id="ctr" aria-label="Centrer sur l'avion"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="#ffb347" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="1.5" fill="#ffb347"/><path d="M12 1v5M12 18v5M1 12h5M18 12h5"/></svg></button>
 <div id="pp">
   <label style="font-size:14px">Déclinaison magnétique (° est, ouest en négatif)<br><input id="dc" type="number" step="0.5" style="width:100%;padding:10px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:15px"></label>
   <input id="ak" placeholder="Clé OpenAIP" style="padding:10px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:15px">
   <button id="ab">Carte aéro (OpenAIP)</button>
   <button id="fb">Choisir un fichier du téléphone</button>
+  <select id="ov"><option value="">Carte supplémentaire : aucune</option><option value="faa">FAA VFR Sectional (USA, Californie)</option><option value="ofm">OpenFlightMaps (France, Europe)</option><option value="cu">Adresse personnalisée…</option></select>
+  <input id="cu" placeholder="Adresse de tuiles avec {z} {x} {y}" style="padding:10px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:15px">
   <button id="wb">Écran toujours allumé</button>
   <button id="ek">Exporter la trace (KML)</button>
   <button id="ct">Effacer la trace</button>
@@ -196,13 +200,28 @@ function wlOn(){
 function wlOff(){if(wl){wl.release();wl=null}$('wb').classList.remove('on');}
 $('wb').onclick=()=>{wlWant=!wlWant;if(wlWant){if(!wlOn())wlWant=false}else wlOff();};
 document.addEventListener('visibilitychange',()=>{if(wlWant&&!document.hidden&&!wl)wlOn()});
+// --- cartes supplémentaires (FAA, adresse personnalisée) et bouton de centrage
+const FAA='https://tiles.arcgis.com/tiles/ssFJjBXIUyZDrSYZ/arcgis/rest/services/VFR_Sectional/MapServer/tile/{z}/{y}/{x}';
+const OFM='https://nwy-tiles-api.prod.newaydata.com/tiles/{z}/{x}/{y}.png?path=latest/aero/latest';
+let chart=null;
+function chartOn(v){
+ if(chart){map.removeLayer(chart);chart=null}
+ let u=v==='faa'?FAA:v==='ofm'?OFM:(v==='cu'?$('cu').value.trim():'');
+ if(v==='cu'&&u.indexOf('{z}')<0){toast('Adresse invalide : elle doit contenir {z}, {x} et {y}');return}
+ if(u)chart=L.tileLayer(u,{maxZoom:18,maxNativeZoom:v==='faa'?11:v==='ofm'?12:18,zIndex:2,attribution:v==='faa'?'FAA':v==='ofm'?'© Open Flightmaps':''}).addTo(map);
+ try{localStorage.setItem('chart',v);localStorage.setItem('cu',$('cu').value)}catch(e){}}
+$('ov').onchange=()=>chartOn($('ov').value);
+$('cu').onchange=()=>{if($('ov').value==='cu')chartOn('cu')};
+try{const v=localStorage.getItem('chart')||'';$('cu').value=localStorage.getItem('cu')||'';$('ov').value=v;if(v)chartOn(v);}catch(e){}
+$('ctr').onclick=()=>{if(!last){toast('Pas encore de position');return}
+ map.setView([last.lat,last.lon],Math.max(map.getZoom(),11));follow=true;$('fol').classList.add('on');};
 // --- carte aéro OpenAIP
 let aero=null,key='';
 try{key=localStorage.getItem('oaip')||''}catch(e){}
 $('ak').value=key;
 function aeroOn(on){
  if(aero){map.removeLayer(aero);aero=null}
- if(on&&key)aero=L.tileLayer('https://api.tiles.openaip.net/api/data/openaip/{z}/{x}/{y}.png?apiKey='+encodeURIComponent(key),{maxZoom:18,attribution:'© OpenAIP'}).addTo(map);
+ if(on&&key)aero=L.tileLayer('https://api.tiles.openaip.net/api/data/openaip/{z}/{x}/{y}.png?apiKey='+encodeURIComponent(key),{maxZoom:18,zIndex:5,attribution:'© OpenAIP'}).addTo(map);
  $('ab').classList.toggle('on',!!aero);}
 $('ak').onchange=()=>{key=$('ak').value.trim();try{localStorage.setItem('oaip',key)}catch(e){}if(aero)aeroOn(true);};
 $('ab').onclick=()=>{if(!key){toast('Saisis d\'abord ta clé OpenAIP');return}aeroOn(!aero);};
