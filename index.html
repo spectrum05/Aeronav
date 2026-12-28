@@ -210,8 +210,25 @@ function aptUrl(id){id=(id||'').toUpperCase();
  if(/^LF[A-Z0-9]{2}$/.test(id))return 'https://www.aeroguide.fr/'+id;
  if(/^K[A-Z0-9]{3}$/.test(id)||/^P[AHGWM][A-Z0-9]{2}$/.test(id))return 'https://www.airnav.com/airport/'+id;
  return '';}
+function airac(){const D=86400000,ref=Date.UTC(2026,11,24);
+ const d=new Date(ref+Math.floor((Date.now()-ref)/(28*D))*28*D);
+ const M=['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
+ return ('0'+d.getUTCDate()).slice(-2)+'_'+M[d.getUTCMonth()]+'_'+d.getUTCFullYear();}
+function vacPdf(id){return 'https://www.sia.aviation-civile.gouv.fr/media/dvd/eAIP_'+airac()+'/Atlas-VAC/PDF_AIPparSSection/VAC/AD/AD-2.'+id+'.pdf';}
+function showPdf(id,url){
+ $('pp').classList.remove('open');
+ const d=document.createElement('div');
+ d.style.cssText='position:fixed;left:0;right:0;top:0;bottom:0;z-index:3500;background:#0d1b26;display:flex;flex-direction:column';
+ d.innerHTML='<div style="display:flex;align-items:center;padding:8px;padding-top:calc(8px + env(safe-area-inset-top,0px));background:#13283a"><b style="flex:1;font-size:16px">VAC '+id+'</b><button class="pt" style="flex:none;margin-left:8px">Onglet</button><button class="pa" style="flex:none;margin-left:8px">AeroGuide</button><button class="px" style="flex:none;margin-left:8px">Fermer</button></div><iframe style="flex:1;border:0;background:#fff"></iframe>';
+ document.body.appendChild(d);
+ const f=d.querySelector('iframe');f.src=url;
+ d.querySelector('.pt').onclick=()=>window.open(url,'_blank');
+ d.querySelector('.pa').onclick=()=>window.open('https://www.aeroguide.fr/'+id,'_blank');
+ d.querySelector('.px').onclick=()=>{f.src='about:blank';document.body.removeChild(d);};}
 function openApt(id){id=(id||'').trim().toUpperCase();
  if(!id){toast('Saisis un code OACI de 4 lettres');return}
+ if(/^LF[A-Z0-9]{2}$/.test(id)){const u=vacPdf(id);
+  if(navigator.pdfViewerEnabled===false)window.open(u,'_blank');else showPdf(id,u);return}
  const u=aptUrl(id);
  if(!u){toast('Pas de lien prévu pour '+id+' (France LFxx et États-Unis seulement)');return}
  window.open(u,'_blank');}
