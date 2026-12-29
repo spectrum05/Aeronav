@@ -173,19 +173,32 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)saveTrack()
 try{const sv=JSON.parse(localStorage.getItem('track')||'[]');
  if(Array.isArray(sv)&&sv.length){sv.forEach(p=>{track.push(p);trail.addLatLng([p[0],p[1]])});
   toast('Trace précédente restaurée ('+sv.length+' points). Exporte-la ou efface-la.');}}catch(e){}
-function kml(){const d0=new Date(track[0][3]).toISOString().slice(0,16).replace('T',' ');
- const mode=track.every(p=>p[2]===0)?'clampToGround':'absolute';
- const c=track.map(p=>p[1]+','+p[0]+','+p[2]).join(' ');
- const w=track.map(p=>'<when>'+new Date(p[3]).toISOString()+'</when>').join('');
- const g=track.map(p=>'<gx:coord>'+p[1]+' '+p[0]+' '+p[2]+'</gx:coord>').join('');
- return '<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2"><Document><name>Vol '+d0+' UTC</name><Style id="t"><LineStyle><color>ff3539e5</color><width>4</width></LineStyle></Style>'
- +'<Placemark><name>Trace</name><styleUrl>#t</styleUrl><LineString><altitudeMode>'+mode+'</altitudeMode><coordinates>'+c+'</coordinates></LineString></Placemark>'
- +'<Placemark><name>Vol rejouable</name><styleUrl>#t</styleUrl><gx:Track><altitudeMode>'+mode+'</altitudeMode>'+w+g+'</gx:Track></Placemark></Document></kml>';}
+function simplify(tr,tol){const n=tr.length;if(n<3)return tr.slice();
+ const k=Math.cos(tr[0][0]*Math.PI/180),P=tr.map(p=>[p[1]*111320*k,p[0]*110540,p[2]]);
+ const keep=new Uint8Array(n);keep[0]=1;keep[n-1]=1;const st=[[0,n-1]];
+ while(st.length){const s=st.pop(),a=s[0],b=s[1];let mx=0,mi=-1;
+  const A=P[a],B=P[b],dx=B[0]-A[0],dy=B[1]-A[1],dz=B[2]-A[2],L=dx*dx+dy*dy+dz*dz;
+  for(let i=a+1;i<b;i++){const Q=P[i];let t=L?((Q[0]-A[0])*dx+(Q[1]-A[1])*dy+(Q[2]-A[2])*dz)/L:0;
+   t=Math.max(0,Math.min(1,t));
+   const ex=A[0]+t*dx-Q[0],ey=A[1]+t*dy-Q[1],ez=A[2]+t*dz-Q[2],d=Math.sqrt(ex*ex+ey*ey+ez*ez);
+   if(d>mx){mx=d;mi=i}}
+  if(mx>tol&&mi>0){keep[mi]=1;st.push([a,mi],[mi,b]);}}
+ return tr.filter((p,i)=>keep[i]);}
+let lastPts=0;
+function kml(){const T=simplify(track,15);lastPts=T.length;const d0=new Date(track[0][3]).toISOString().slice(0,16).replace('T',' ');
+ const mode=T.every(p=>p[2]===0)?'clampToGround':'absolute';
+ const c=T.map(p=>p[1]+','+p[0]+','+p[2]).join('\n');
+ const w=T.map(p=>'<when>'+new Date(p[3]).toISOString()+'</when>').join('\n');
+ const g=T.map(p=>'<gx:coord>'+p[1]+' '+p[0]+' '+p[2]+'</gx:coord>').join('\n');
+ return '<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2"><Document><name>Vol '+d0+' UTC</name><Style id="t"><LineStyle><color>ff3539e5</color><width>4</width></LineStyle></Style>\n'
+ +'<Placemark><name>Trace</name><styleUrl>#t</styleUrl><LineString><altitudeMode>'+mode+'</altitudeMode><coordinates>\n'+c+'\n</coordinates></LineString></Placemark>\n'
+ +'<Placemark><name>Vol rejouable</name><styleUrl>#t</styleUrl><gx:Track><altitudeMode>'+mode+'</altitudeMode>\n'+w+'\n'+g+'\n</gx:Track></Placemark></Document></kml>';}
 function showKml(txt){const d=document.createElement('div');
  d.style.cssText='position:fixed;left:8px;right:8px;top:8px;bottom:8px;z-index:3000;background:#13283a;border:1px solid #27425a;border-radius:8px;padding:10px;display:flex;flex-direction:column';
- d.innerHTML='<div style="font-size:14px;margin-bottom:6px">Copie ce texte, puis colle-le dans un fichier .kml</div><textarea readonly style="flex:1;font-size:12px"></textarea><div style="margin-top:8px;display:flex"><button class="kc">Copier</button><button class="kx" style="margin-right:0">Fermer</button></div>';
+ d.innerHTML='<div style="font-size:14px;margin-bottom:6px">Copie ce texte ('+Math.round(txt.length/1024)+' Ko, '+lastPts+' points), puis colle-le dans un fichier .kml. Il doit se terminer par &lt;/kml&gt;.</div><textarea readonly style="flex:1;font-size:12px"></textarea><div style="margin-top:8px;display:flex"><button class="kc" style="margin-right:8px">Copier</button>'+(navigator.share?'<button class="ks" style="margin-right:8px">Partager</button>':'')+'<button class="kx" style="margin-right:0">Fermer</button></div>';
  document.body.appendChild(d);const t=d.querySelector('textarea');t.value=txt;
  d.querySelector('.kc').onclick=()=>{t.focus();t.select();t.setSelectionRange(0,t.value.length);try{document.execCommand('copy')}catch(e){}};
+ if(navigator.share)d.querySelector('.ks').onclick=()=>navigator.share({title:'Trace de vol',text:txt}).catch(()=>{});
  d.querySelector('.kx').onclick=()=>document.body.removeChild(d);}
 function exportKml(){
  if(track.length<2){toast('Trace vide : rien à exporter');return}
@@ -193,7 +206,7 @@ function exportKml(){
  if('download' in a&&window.Blob&&window.URL&&URL.createObjectURL){
   a.href=URL.createObjectURL(new Blob([txt],{type:'application/vnd.google-earth.kml+xml'}));
   a.download='vol-'+new Date().toISOString().slice(0,16).replace(/[-:T]/g,'')+'.kml';
-  document.body.appendChild(a);a.click();document.body.removeChild(a);
+  document.body.appendChild(a);a.click();document.body.removeChild(a);toast('KML : '+lastPts+' points, '+Math.round(txt.length/1024)+' Ko');
  }else showKml(txt);}
 $('ek').onclick=exportKml;
 $('ct').onclick=()=>{track.length=0;trail.setLatLngs([]);dirty=false;try{localStorage.removeItem('track')}catch(e){}toast('Trace effacée');};
