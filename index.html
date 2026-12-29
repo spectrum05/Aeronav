@@ -53,6 +53,9 @@ button.on{background:var(--amber);color:#1a1200;border-color:var(--amber)}
   <input id="cu" placeholder="Adresse de tuiles avec {z} {x} {y}" style="padding:10px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:15px">
   <div class="ap"><input id="cd" placeholder="OACI départ (ex. KSAN)" maxlength="4" autocapitalize="characters" autocorrect="off" spellcheck="false"><button id="vd">Carte</button></div>
   <div class="ap"><input id="ca" placeholder="OACI arrivée (ex. KLAX)" maxlength="4" autocapitalize="characters" autocorrect="off" spellcheck="false"><button id="va">Carte</button></div>
+  <button id="kb">Revoir une trace (KML)</button>
+  <button id="kr">Retirer les traces revues</button>
+  <input type="file" id="kf" multiple hidden>
   <button id="wb">Écran toujours allumé</button>
   <button id="ek">Exporter la trace (KML)</button>
   <button id="ct">Effacer la trace</button>
@@ -251,6 +254,34 @@ $('va').onclick=()=>openApt($('ca').value);
  try{$(i).value=localStorage.getItem(i)||''}catch(e){}
  $(i).onchange=()=>{try{localStorage.setItem(i,$(i).value.toUpperCase())}catch(e){}};
  $(i).onkeydown=e=>{if(e.key==='Enter'||e.keyCode===13)$(i==='cd'?'vd':'va').click()};});
+// --- revoir des traces enregistrées (KML)
+const rev=L.layerGroup().addTo(map),COL=['#66bb6a','#ab47bc','#26c6da','#ffa726'];let nRev=0;
+function kmlLines(t){const out=[],x=new DOMParser().parseFromString(t,'text/xml');
+ if(!x.getElementsByTagName('parsererror').length){
+  Array.from(x.getElementsByTagName('coordinates')).forEach(c=>{const l=[];
+   c.textContent.trim().split(/\s+/).forEach(s=>{const a=s.split(','),lo=+a[0],la=+a[1];
+    if(a.length>1&&!isNaN(lo)&&!isNaN(la))l.push([la,lo]);});
+   if(l.length>1)out.push(l);});
+  if(!out.length){const l=[];
+   Array.from(x.getElementsByTagName('gx:coord')).forEach(e=>{const a=e.textContent.trim().split(/\s+/),lo=+a[0],la=+a[1];
+    if(!isNaN(lo)&&!isNaN(la))l.push([la,lo]);});
+   if(l.length>1)out.push(l);}
+  return {lines:out,partial:false};}
+ const l=[],re=/(-?\d+\.?\d*),(-?\d+\.?\d*),-?\d+/g;let m;
+ while((m=re.exec(t)))l.push([+m[2],+m[1]]);
+ return {lines:l.length>1?[l]:[],partial:true};}
+function loadRev(name,t){const r=kmlLines(t);
+ if(!r.lines.length){toast('Aucune trace lisible dans '+name);return}
+ const c=COL[nRev++%COL.length];let b=null;
+ r.lines.forEach(l=>{const pl=L.polyline(l,{color:c,weight:3,opacity:.9}).addTo(rev);
+  L.circleMarker(l[0],{radius:5,color:c,fillOpacity:1}).bindTooltip(name,{direction:'top'}).addTo(rev);
+  b=b?b.extend(pl.getBounds()):pl.getBounds();});
+ follow=false;$('fol').classList.remove('on');
+ map.fitBounds(b,{padding:[30,30]});$('pp').classList.remove('open');
+ toast(r.partial?'Fichier incomplet : trace partielle affichée ('+name+')':'Trace affichée : '+name);}
+$('kb').onclick=()=>$('kf').click();
+$('kf').onchange=e=>{Array.from(e.target.files).forEach(f=>{const r=new FileReader();r.onload=()=>loadRev(f.name,r.result);r.readAsText(f);});e.target.value='';};
+$('kr').onclick=()=>{rev.clearLayers();nRev=0;};
 // --- cartes supplémentaires (FAA, adresse personnalisée) et bouton de centrage
 const FAA='https://tiles.arcgis.com/tiles/ssFJjBXIUyZDrSYZ/arcgis/rest/services/VFR_Sectional/MapServer/tile/{z}/{y}/{x}';
 const OFM='https://nwy-tiles-api.prod.newaydata.com/tiles/{z}/{x}/{y}.png?path=latest/aero/latest';
